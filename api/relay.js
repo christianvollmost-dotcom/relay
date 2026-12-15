@@ -82,7 +82,7 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Nur GET erlaubt' });
   }
 
-  const secret = process.env.RELAY_TOKEN?.trim();
+  const secret = process.env.RELAY_TOKEN?.replace(/\s+/g, '');
   if (!secret) {
     return res.status(503).json({ error: 'RELAY_TOKEN fehlt' });
   }
@@ -100,19 +100,23 @@ export default async function handler(req, res) {
     targetUrl ||= requestUrl.searchParams.get('url');
   }
 
-  const relayHeaderToken = typeof req.headers['x-relay-token'] === 'string'
-    ? req.headers['x-relay-token'].trim()
+  const normalizeToken = (token) => typeof token === 'string'
+    ? token.replace(/\s+/g, '')
     : '';
+  const relayHeaderToken = normalizeToken(req.headers['x-relay-token']);
   const authorization = typeof req.headers.authorization === 'string'
-    ? req.headers.authorization.trim()
+    ? req.headers.authorization
     : '';
-  const bearerToken = /^Bearer\s+(.+)$/i.exec(authorization)?.[1].trim() || '';
-  const suppliedToken = typeof queryToken === 'string' && queryToken.trim()
-    ? queryToken.trim()
-    : relayHeaderToken || bearerToken;
+  const authorizationToken = authorization.replace(/^Bearer\s+/i, '');
+  const incomingToken = normalizeToken(queryToken)
+    || relayHeaderToken
+    || normalizeToken(authorizationToken);
 
-  if (suppliedToken !== secret) {
-    return res.status(401).json({ error: 'Zugangscode ungültig' });
+  if (incomingToken !== secret) {
+    return res.status(401).json({
+      error: 'Zugangscode ungültig',
+      hasToken: Boolean(incomingToken),
+    });
   }
 
   if (typeof targetUrl !== 'string' || !targetUrl.trim()) {
