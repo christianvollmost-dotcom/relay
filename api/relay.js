@@ -100,7 +100,18 @@ export default async function handler(req, res) {
     targetUrl ||= requestUrl.searchParams.get('url');
   }
 
-  if (typeof queryToken !== 'string' || queryToken.trim() !== secret) {
+  const relayHeaderToken = typeof req.headers['x-relay-token'] === 'string'
+    ? req.headers['x-relay-token'].trim()
+    : '';
+  const authorization = typeof req.headers.authorization === 'string'
+    ? req.headers.authorization.trim()
+    : '';
+  const bearerToken = /^Bearer\s+(.+)$/i.exec(authorization)?.[1].trim() || '';
+  const suppliedToken = typeof queryToken === 'string' && queryToken.trim()
+    ? queryToken.trim()
+    : relayHeaderToken || bearerToken;
+
+  if (suppliedToken !== secret) {
     return res.status(401).json({ error: 'Zugangscode ungültig' });
   }
 
