@@ -35,6 +35,7 @@ rules.set('data-api.binance.vision', {
 
 rules.set('fapi.binance.com', {
   paths: [
+    '/fapi/v1/exchangeInfo',
     '/fapi/v1/income',
     '/fapi/v2/positionRisk',
     '/fapi/v2/balance',
@@ -81,22 +82,35 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Nur GET erlaubt' });
   }
 
-  const secret = process.env.RELAY_TOKEN;
+  const secret = process.env.RELAY_TOKEN?.trim();
   if (!secret) {
     return res.status(503).json({ error: 'RELAY_TOKEN fehlt' });
   }
 
-  if (typeof req.query.token !== 'string' || req.query.token !== secret) {
+  let queryToken = typeof req.query?.token === 'string'
+    ? req.query.token
+    : null;
+  let targetUrl = typeof req.query?.url === 'string'
+    ? req.query.url
+    : null;
+
+  if (typeof req.url === 'string' && (!queryToken || !targetUrl)) {
+    const requestUrl = new URL(req.url, 'http://localhost');
+    queryToken ||= requestUrl.searchParams.get('token');
+    targetUrl ||= requestUrl.searchParams.get('url');
+  }
+
+  if (typeof queryToken !== 'string' || queryToken.trim() !== secret) {
     return res.status(401).json({ error: 'Zugangscode ungültig' });
   }
 
-  if (typeof req.query.url !== 'string') {
+  if (typeof targetUrl !== 'string' || !targetUrl.trim()) {
     return res.status(400).json({ error: 'Zieladresse fehlt' });
   }
 
   let target;
   try {
-    target = new URL(req.query.url);
+    target = new URL(targetUrl.trim());
   } catch {
     return res.status(400).json({ error: 'Zieladresse ungültig' });
   }
@@ -112,7 +126,10 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: 'Ziel nicht erlaubt' });
   }
 
-  const headers = { Accept: 'application/json' };
+  const headers = {
+    Accept: 'application/json',
+    'User-Agent': 'Mozilla/5.0',
+  };
   for (const name of rule.headers) {
     const value = req.headers[name];
     if (typeof value === 'string') headers[name] = value;
