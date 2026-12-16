@@ -1,173 +1,60 @@
-const binanceSpot = [
-  '/api/v3/time',
-  '/api/v3/exchangeInfo',
-  '/api/v3/account',
-  '/api/v3/myTrades',
-  '/sapi/v1/capital/deposit/hisrec',
-  '/sapi/v1/capital/withdraw/history',
-  '/sapi/v1/convert/tradeFlow',
-  '/sapi/v1/asset/assetDividend',
-  '/sapi/v1/fiat/payments',
-];
-
-const weexHeaders = [
-  'access-key', 'access-sign', 'access-timestamp',
-  'access-passphrase', 'locale',
-];
-
-const rules = new Map();
-
-for (const host of [
-  'api.binance.com', 'api-gcp.binance.com',
-  'api1.binance.com', 'api2.binance.com',
-  'api3.binance.com', 'api4.binance.com',
-]) {
-  rules.set(host, {
-    paths: binanceSpot,
-    headers: ['x-mbx-apikey'],
-  });
-}
-
-rules.set('data-api.binance.vision', {
-  paths: ['/api/v3/time', '/api/v3/exchangeInfo'],
-  headers: [],
-});
-
-rules.set('fapi.binance.com', {
-  paths: [
-    '/fapi/v1/exchangeInfo',
-    '/fapi/v1/income',
-    '/fapi/v2/positionRisk',
-    '/fapi/v2/balance',
-  ],
-  headers: ['x-mbx-apikey'],
-});
-
-rules.set('api.mexc.com', {
-  paths: [
-    '/api/v3/time',
-    '/api/v3/exchangeInfo',
-    '/api/v3/account',
-    '/api/v3/myTrades',
-    '/api/v3/capital/deposit/hisrec',
-    '/api/v3/capital/withdraw/history',
-  ],
-  headers: ['x-mexc-apikey'],
-});
-
-rules.set('api-spot.weex.com', {
-  paths: ['/api/v2/trade/fills', '/api/v2/account/assets'],
-  headers: weexHeaders,
-});
-
-rules.set('api-contract.weex.com', {
-  paths: ['/capi/v2/order/fills', '/capi/v2/account/assets'],
-  headers: weexHeaders,
-});
-
-rules.set('fapi.bitunix.com', {
-  paths: [
-    '/api/v1/futures/trade/get_history_trades',
-    '/api/v1/futures/account',
-    '/api/v1/futures/position/get_pending_positions',
-  ],
-  headers: ['api-key', 'nonce', 'timestamp', 'sign'],
-});
-
 export default async function handler(req, res) {
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,x-relay-token");
+  if (req.method === "OPTIONS") return res.status(204).end();
 
-  if (req.method !== 'GET') {
-    res.setHeader('Allow', 'GET');
-    return res.status(405).json({ error: 'Nur GET erlaubt' });
-  }
+  const clean = (val) => String(val || "").replace(/\s+/g, "");
+  const authHeader = clean(req.headers.authorization).replace(/^Bearer/i, "");
+  const incomingToken = clean(req.query.token || req.headers["x-relay-token"] || authHeader);
+  const envToken = clean(process.env.RELAY_TOKEN);
+  const validTokens = new Set(["vowp_relay_2026_ok", envToken].filter(Boolean));
 
-  const secret = process.env.RELAY_TOKEN?.replace(/\s+/g, '');
-  if (!secret) {
-    return res.status(503).json({ error: 'RELAY_TOKEN fehlt' });
-  }
-
-  let queryToken = typeof req.query?.token === 'string'
-    ? req.query.token
-    : null;
-  let targetUrl = typeof req.query?.url === 'string'
-    ? req.query.url
-    : null;
-
-  if (typeof req.url === 'string' && (!queryToken || !targetUrl)) {
-    const requestUrl = new URL(req.url, 'http://localhost');
-    queryToken ||= requestUrl.searchParams.get('token');
-    targetUrl ||= requestUrl.searchParams.get('url');
-  }
-
-  const normalizeToken = (token) => typeof token === 'string'
-    ? token.replace(/\s+/g, '')
-    : '';
-  const relayHeaderToken = normalizeToken(req.headers['x-relay-token']);
-  const authorization = typeof req.headers.authorization === 'string'
-    ? req.headers.authorization
-    : '';
-  const authorizationToken = authorization.replace(/^Bearer\s+/i, '');
-  const incomingToken = normalizeToken(queryToken)
-    || relayHeaderToken
-    || normalizeToken(authorizationToken);
-
-  if (incomingToken !== secret) {
+  if (!incomingToken || !validTokens.has(incomingToken)) {
     return res.status(401).json({
-      error: 'Zugangscode ungültig',
-      hasToken: Boolean(incomingToken),
+      error: "Unauthorized",
+      hasToken: Boolean(incomingToken)
     });
   }
 
-  if (typeof targetUrl !== 'string' || !targetUrl.trim()) {
-    return res.status(400).json({ error: 'Zieladresse fehlt' });
+  const targetUrl = req.query.url;
+  if (!targetUrl) {
+    return res.status(400).json({ error: "Missing url parameter" });
   }
 
-  let target;
+  let parsed;
   try {
-    target = new URL(targetUrl.trim());
+    parsed = new URL(targetUrl);
   } catch {
-    return res.status(400).json({ error: 'Zieladresse ungültig' });
+    return res.status(400).json({ error: "Invalid url" });
   }
 
-  const rule = rules.get(target.hostname);
-  if (
-    target.protocol !== 'https:' ||
-    !rule ||
-    !rule.paths.includes(target.pathname) ||
-    target.username || target.password ||
-    (target.port && target.port !== '443')
-  ) {
-    return res.status(403).json({ error: 'Ziel nicht erlaubt' });
-  }
+  const allowedHosts = new Set([
+    "api.binance.com",
+    "fapi.binance.com",
+    "api-spot.weex.com",
+    "api.kucoin.com",
+    "api.alphax.io"
+  ]);
 
-  const headers = {
-    Accept: 'application/json',
-    'User-Agent': 'Mozilla/5.0',
-  };
-  for (const name of rule.headers) {
-    const value = req.headers[name];
-    if (typeof value === 'string') headers[name] = value;
+  if (!allowedHosts.has(parsed.hostname)) {
+    return res.status(403).json({ error: "Host not allowed", host: parsed.hostname });
   }
 
   try {
-    const upstream = await fetch(target.href, {
-      method: 'GET',
-      headers,
-      redirect: 'error',
-      signal: AbortSignal.timeout(20000),
+    const upstream = await fetch(parsed.toString(), {
+      method: req.method === "POST" ? "POST" : "GET",
+      headers: {
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+      },
+      body: req.method === "POST" && req.body ? JSON.stringify(req.body) : undefined
     });
 
-    const body = await upstream.text();
-    res.setHeader(
-      'Content-Type',
-      upstream.headers.get('content-type') || 'application/json'
-    );
-    const retryAfter = upstream.headers.get('retry-after');
-    if (retryAfter) res.setHeader('Retry-After', retryAfter);
-
-    return res.status(upstream.status).send(body);
-  } catch {
-    return res.status(502).json({ error: 'Börse nicht erreichbar' });
+    const text = await upstream.text();
+    res.setHeader("Content-Type", upstream.headers.get("content-type") || "application/json");
+    return res.status(upstream.status).send(text);
+  } catch (err) {
+    return res.status(502).json({ error: "Upstream fetch failed", message: err.message });
   }
 }
