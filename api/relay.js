@@ -34,7 +34,8 @@ export default async function handler(req, res) {
     "fapi.binance.com",
     "api-spot.weex.com",
     "api.kucoin.com",
-    "api.alphax.io"
+    "api.alphax.io",
+    "contract.mexc.com"
   ]);
 
   if (!allowedHosts.has(parsed.hostname)) {
